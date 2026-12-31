@@ -33,7 +33,8 @@ scripts/bundle.sh             the installable zip
   or else its relay persona. Upload a packet only when that identity is in `holders` and the
   packet is addressed to broadcast or to it. Build nodes only from those packets (and its own
   node), never from `ListNodes`/`NodeEvent`: the host's node database is shared by every
-  identity.
+  identity. A packet from another of the site's own nodes counts once somebody repeats it (`echo`),
+  not when it is sent: Meshflow's "heard" count must mean heard over the air.
 - **Don't flood.** Traceroutes go through RepeaterTastic's budget. Don't add retries that transmit.
 - **Never log the API key.** It travels in the WebSocket query; use `redact`.
 - Commits end with the attribution lines the session asks for. `go.mod` pins a RepeaterTastic release

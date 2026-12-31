@@ -82,7 +82,7 @@ func session(ctx context.Context, opts pluginsdk.Options) error {
 	defer c.Close()
 
 	logf := func(level, format string, args ...any) { _ = c.Log(level, format, args...) }
-	f := feeder.New(c.Host, logf, version)
+	f := feeder.New(c.Host, logf, version, c.Welcome.DataDir)
 	defer f.Stop()
 	radios := c.Welcome.Radios
 	configure := func() {
