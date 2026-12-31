@@ -72,6 +72,7 @@ type Feeder struct {
 	host    Host
 	log     Logf
 	version string
+	dataDir string // "" = nowhere to keep nodes
 
 	mu        sync.Mutex
 	reporters []*reporter
@@ -80,9 +81,9 @@ type Feeder struct {
 	wg        sync.WaitGroup
 }
 
-// New makes a stopped feeder; call Configure.
-func New(host Host, log Logf, version string) *Feeder {
-	return &Feeder{host: host, log: log, version: version}
+// New makes a stopped feeder; call Configure. dataDir is where it keeps the nodes it has heard, or "".
+func New(host Host, log Logf, version, dataDir string) *Feeder {
+	return &Feeder{host: host, log: log, version: version, dataDir: dataDir}
 }
 
 // Configure (re)starts the reporters for these settings and radios.
@@ -118,7 +119,11 @@ func (f *Feeder) Configure(ctx context.Context, s Settings, radios []*pluginv1.R
 			return
 		}
 		rep := &reporter{f: f, ctx: rctx, radio: r, self: self, api: api, ignore: ignore, settings: s,
-			queue: make(chan job, queueSize), nodes: map[uint32]*nodeState{}}
+			queue: make(chan job, queueSize), nodes: map[uint32]*nodeState{},
+			echoed: map[uint64]time.Time{}, file: nodesFile(f.dataDir, r.Id, self.NodeId)}
+		if err := rep.loadNodes(); err != nil {
+			f.log("warn", "can't read the nodes heard before: %v", err)
+		}
 		if on(s.AcceptTraceroutes) {
 			rep.ws = &meshflow.Commands{URL: wsBase, Key: s.APIKey, Feeder: self.NodeNum, OnTrace: rep.traceroute, OnState: rep.wsState}
 		}
@@ -221,6 +226,7 @@ const (
 	nodeRefresh     = 6 * time.Hour    // resend an unchanged node this often
 	metricsRefresh  = 30 * time.Minute // resend a node for new metrics at most this often
 	maxRetryBackoff = 2 * time.Minute
+	echoMemory      = 10 * time.Minute // longer than a packet keeps being repeated
 	broadcast       = 0xffffffff
 )
 
@@ -261,6 +267,10 @@ type reporter struct {
 
 	nodesMu sync.Mutex
 	nodes   map[uint32]*nodeState
+	changed bool   // since the last save
+	file    string // where nodes are kept; "" = nowhere
+
+	echoed map[uint64]time.Time // echoes uploaded, by sender and packet ID; only packet uses it
 
 	packets, nodesSent, refused, dropped, traces, traceSkipped atomic.Int64
 	wsUp                                                       atomic.Bool
@@ -274,6 +284,7 @@ func (r *reporter) run() {
 	if r.ws != nil {
 		wg.Go(func() { r.ws.Run(r.ctx) })
 	}
+	wg.Go(r.keepSaving)
 	wg.Go(func() {
 		if err := r.api.ReportVersion(r.ctx); err != nil && r.ctx.Err() == nil {
 			if meshflow.Retryable(err) {
@@ -337,10 +348,10 @@ func (r *reporter) packet(ev *pluginv1.PacketEvent) {
 	if index < 0 {
 		return // not on a channel the feeder holds, nor a DM to it
 	}
-	// First sightings only: echoes of our own packets, duplicates and legacy packets are what a
-	// Meshtastic node never hands its client either.
+	// First sightings only, as a Meshtastic node hands its client. An echo is a packet from one of
+	// this site's nodes, repeated by somebody else: heard over the air like any other.
 	switch ev.Kind {
-	case "heard", "delivered", "relayed":
+	case "heard", "delivered", "relayed", "echo":
 	default:
 		return
 	}
@@ -351,6 +362,9 @@ func (r *reporter) packet(ev *pluginv1.PacketEvent) {
 	self := r.self.NodeNum
 	d := p.GetDecoded()
 	if d == nil || p.From == self || (p.To != broadcast && p.To != self) {
+		return
+	}
+	if ev.Kind == "echo" && !r.firstEcho(p) {
 		return
 	}
 	p.Channel = uint32(index) // the channel's index on the feeder, as its client would see it
@@ -372,6 +386,22 @@ func (r *reporter) packet(ev *pluginv1.PacketEvent) {
 		return // not a port or shape meshflow-api takes
 	}
 	r.enqueue(job{kind: jobPacket, body: body, what: "packet"})
+}
+
+// firstEcho reports whether this is the first repeat heard of a packet.
+func (r *reporter) firstEcho(p *pb.MeshPacket) bool {
+	now := time.Now()
+	for k, at := range r.echoed {
+		if now.Sub(at) > echoMemory {
+			delete(r.echoed, k)
+		}
+	}
+	k := uint64(p.From)<<32 | uint64(p.Id)
+	if _, seen := r.echoed[k]; seen {
+		return false
+	}
+	r.echoed[k] = now
+	return true
 }
 
 func (r *reporter) learnFromPacket(p *pb.MeshPacket, d *pb.Data, heard time.Time) {
@@ -414,6 +444,7 @@ func (r *reporter) learn(num uint32, heard time.Time, update func(*nodeState)) {
 		r.nodes[num] = st
 	}
 	update(st)
+	r.changed = true
 	if heard.After(st.lastHeard) {
 		st.lastHeard = heard
 	}

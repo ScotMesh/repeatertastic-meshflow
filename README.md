@@ -106,3 +106,13 @@ make image
 
 GPL-3.0-or-later. A Go port of meshflow-bot's Meshtastic feeder (MIT); see [NOTICE.md](NOTICE.md).
 The Meshflow logo is used with the Meshflow maintainer's permission.
+
+## Your own nodes' messages
+
+A message from another identity on the site, such as a bridge, is uploaded once another node is heard
+repeating it. If nobody repeats it, it isn't uploaded, so Meshflow's "heard" count always means heard
+over the air. The identity the plugin reports as is left out, as Meshflow does for any feeder.
+
+Names and positions the plugin has heard are kept for 30 days in its data folder, so a restart doesn't
+leave nodes missing until they next announce themselves. Run attached, it has no data folder and starts
+afresh.

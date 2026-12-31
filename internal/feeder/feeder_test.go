@@ -101,7 +101,7 @@ func start(t *testing.T, mf *fakeMeshflow, s Settings) *Feeder {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(mf.handler))
 	t.Cleanup(srv.Close)
-	f := New(fakeHost{}, func(string, string, ...any) {}, "test")
+	f := New(fakeHost{}, func(string, string, ...any) {}, "test", "")
 	no := false
 	s.APIURL, s.APIKey, s.AcceptTraceroutes = srv.URL, "k", &no
 	f.Configure(context.Background(), s, []*pluginv1.Radio{
@@ -242,7 +242,7 @@ func TestListReadsOldAndNewSettings(t *testing.T) {
 }
 
 func TestFeederNeedsSettings(t *testing.T) {
-	f := New(fakeHost{}, func(string, string, ...any) {}, "test")
+	f := New(fakeHost{}, func(string, string, ...any) {}, "test", "")
 	f.Configure(context.Background(), Settings{}, nil)
 	if summary, state, _ := f.Status(); state != "warning" || !strings.Contains(summary, "API URL") {
 		t.Fatalf("status %q %q", summary, state)
